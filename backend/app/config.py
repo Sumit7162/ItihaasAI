@@ -1,0 +1,49 @@
+"""
+Application Configuration Module
+Handles environment variables and app settings
+"""
+import os
+from pathlib import Path
+from dotenv import load_dotenv
+
+# Load environment variables
+load_dotenv()
+
+# Base paths
+BASE_DIR = Path(__file__).resolve().parent.parent
+DATA_DIR = BASE_DIR / "data"
+FAISS_INDEX_DIR = BASE_DIR / "faiss_index"
+HISTORY_DOCS_DIR = DATA_DIR / "history_docs"
+
+# Hugging Face Settings
+HF_MODEL_NAME = os.getenv("HF_MODEL_NAME", "Sumit67/llama-indian-history-v2")
+HF_TOKEN = os.getenv("HF_TOKEN", "")
+HF_CACHE_DIR = os.getenv("HF_CACHE_DIR", str(BASE_DIR / "model_cache"))
+
+# Server Settings
+HOST = os.getenv("HOST", "0.0.0.0")
+PORT = int(os.getenv("PORT", "8000"))
+DEBUG = os.getenv("DEBUG", "false").lower() == "true"
+
+# CORS Settings
+CORS_ORIGINS = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://localhost:3000").split(",")
+
+# Model Settings
+MAX_NEW_TOKENS = int(os.getenv("MAX_NEW_TOKENS", "512"))
+TEMPERATURE = float(os.getenv("TEMPERATURE", "0.7"))
+TOP_P = float(os.getenv("TOP_P", "0.9"))
+REPETITION_PENALTY = float(os.getenv("REPETITION_PENALTY", "1.1"))
+
+# RAG Settings
+CHUNK_SIZE = int(os.getenv("CHUNK_SIZE", "500"))
+CHUNK_OVERLAP = int(os.getenv("CHUNK_OVERLAP", "50"))
+TOP_K_RETRIEVAL = int(os.getenv("TOP_K_RETRIEVAL", "3"))
+EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
+
+# Memory Settings
+MAX_HISTORY_LENGTH = int(os.getenv("MAX_HISTORY_LENGTH", "10"))
+SESSION_EXPIRY_MINUTES = int(os.getenv("SESSION_EXPIRY_MINUTES", "60"))
+
+# Ensure directories exist
+for dir_path in [DATA_DIR, FAISS_INDEX_DIR, HISTORY_DOCS_DIR, Path(HF_CACHE_DIR)]:
+    dir_path.mkdir(parents=True, exist_ok=True)

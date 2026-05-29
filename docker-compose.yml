@@ -1,0 +1,47 @@
+version: '3.8'
+
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: llama-history-backend
+    ports:
+      - "8000:8000"
+    environment:
+      - HF_MODEL_NAME=Sumit67/llama-indian-history-v2
+      - HF_TOKEN=${HF_TOKEN:-}
+      - HOST=0.0.0.0
+      - PORT=8000
+      - DEBUG=false
+      - CORS_ORIGINS=http://localhost:5173,http://localhost:3000,http://frontend:5173
+      - MAX_NEW_TOKENS=512
+      - TEMPERATURE=0.7
+    volumes:
+      - ./backend/data:/app/data
+      - ./backend/faiss_index:/app/faiss_index
+      - model_cache:/app/model_cache
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: llama-history-frontend
+    ports:
+      - "5173:5173"
+    environment:
+      - VITE_API_URL=http://localhost:8000/api/v1
+      - VITE_APP_NAME=Indian History AI
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  model_cache:
