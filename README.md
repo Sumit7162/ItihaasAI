@@ -428,5 +428,3 @@ MIT License — Free to use, modify, and distribute.
 <div align="center">
   Made with ❤️ for Indian History Enthusiasts
 </div>
-#   I t i h a a s A I  
- 
