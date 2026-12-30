@@ -1,0 +1,9 @@
+torch==2.9.1
+transformers>=5.0
+peft>=0.18
+accelerate
+faiss-cpu
+onnxruntime
+tokenizers
+rank-bm25
+python-dotenv

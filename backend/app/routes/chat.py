@@ -3,6 +3,7 @@ Chat API Routes
 Handles chat interactions, streaming responses, and session management
 """
 import json
+import logging
 import time
 from typing import Optional, AsyncGenerator
 from fastapi import APIRouter, HTTPException, UploadFile, File, Form
@@ -10,13 +11,13 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.models.llm import ModelManager
-from app.rag.pipeline import RAGPipeline
+from app.rag.pipeline import build_messages, rag_pipeline
 from app.utils.memory import session_manager
 
 model_manager = ModelManager()
-rag_pipeline = RAGPipeline()
 from app.config import MAX_NEW_TOKENS, TEMPERATURE, HISTORY_DOCS_DIR
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
@@ -46,6 +47,28 @@ class StreamChunk(BaseModel):
     session_id: Optional[str] = None
 
 
+def find_passages(request: ChatRequest, history: list) -> list:
+    """Search the document library. The chat still works if the search fails."""
+    if not request.use_rag:
+        return []
+    try:
+        return rag_pipeline.retrieve(request.message, history)
+    except Exception:
+        logger.exception("RAG retrieval failed")
+        return []
+
+
+def list_sources(chunks: list) -> list:
+    """Sources shown to the user, one per article"""
+    sources = {}
+    for c in chunks:
+        sources.setdefault(c["title"], {
+            "source": c["title"], "section": c["section"], "url": c["url"],
+            "relevance_score": round(c["score"], 3),
+        })
+    return list(sources.values())
+
+
 @router.post("/chat", response_model=ChatResponse)
 async def chat(request: ChatRequest):
     """
@@ -59,35 +82,17 @@ async def chat(request: ChatRequest):
     session = session_manager.get_or_create_session(request.session_id)
 
     try:
-        # Ensure RAG is initialized
-        if request.use_rag:
-            try:
-                rag_pipeline.initialize()
-            except Exception as e:
-                print(f"RAG initialization failed: {e}")
-
-        # Get conversation history
-        history = session.get_history()
-
-        # Get augmented prompt with RAG context
-        if request.use_rag:
-            prompt = rag_pipeline.get_augmented_prompt(request.message, history)
-        else:
-            prompt = f"""You are an Indian History Assistant. Answer the following question about Indian history.
-
-Previous Conversation:
-{history if history else "None"}
-
-User Question: {request.message}
-
-Assistant Answer:"""
+        # Find relevant passages
+        history = session.get_messages()
+        chunks = find_passages(request, history)
+        messages = build_messages(request.message, chunks, history)
 
         # Add user message to session
         session.add_message("user", request.message)
 
         # Generate response
         response = model_manager.generate(
-            prompt=prompt,
+            messages=messages,
             max_new_tokens=request.max_tokens,
             temperature=request.temperature,
         )
@@ -99,22 +104,10 @@ Assistant Answer:"""
         if len(session.messages) <= 2:
             session.title = request.message[:50] + ("..." if len(request.message) > 50 else "")
 
-        # Get source citations if RAG was used
-        sources = []
-        if request.use_rag and rag_pipeline.retriever.index is not None:
-            try:
-                docs = rag_pipeline.retriever.similarity_search(request.message)
-                for doc in docs:
-                    source = doc.metadata.get("source", "Unknown")
-                    score = doc.metadata.get("score", 0)
-                    sources.append({"source": source, "relevance_score": round(score, 3)})
-            except Exception:
-                pass
-
         return ChatResponse(
             response=response,
             session_id=session.session_id,
-            sources=sources,
+            sources=list_sources(chunks),
         )
 
     except Exception as e:
@@ -136,43 +129,14 @@ async def stream_chat(request: ChatRequest):
     async def generate_stream() -> AsyncGenerator[str, None]:
         """Generate streaming response"""
         try:
-            # Initialize RAG
-            sources = []
-            if request.use_rag:
-                try:
-                    rag_pipeline.initialize()
-                except Exception as e:
-                    print(f"RAG initialization failed: {e}")
-
-            # Get conversation history
-            history = session.get_history()
-
-            # Get augmented prompt
-            if request.use_rag:
-                prompt = rag_pipeline.get_augmented_prompt(request.message, history)
-            else:
-                prompt = f"""You are an Indian History Assistant. Answer the following question about Indian history.
-
-Previous Conversation:
-{history if history else "None"}
-
-User Question: {request.message}
-
-Assistant Answer:"""
+            # Find relevant passages
+            history = session.get_messages()
+            chunks = find_passages(request, history)
+            sources = list_sources(chunks)
+            messages = build_messages(request.message, chunks, history)
 
             # Add user message to session
             session.add_message("user", request.message)
-
-            # Get sources if RAG was used
-            if request.use_rag and rag_pipeline.retriever.index is not None:
-                try:
-                    docs = rag_pipeline.retriever.similarity_search(request.message)
-                    for doc in docs:
-                        source = doc.metadata.get("source", "Unknown")
-                        score = doc.metadata.get("score", 0)
-                        sources.append({"source": source, "relevance_score": round(score, 3)})
-                except Exception:
-                    pass
 
             # Auto-rename session
             if len(session.messages) <= 2:
@@ -181,7 +145,7 @@ Assistant Answer:"""
             # Stream generated tokens
             full_response = ""
             for token in model_manager.generate_stream(
-                prompt=prompt,
+                messages=messages,
                 max_new_tokens=request.max_tokens,
                 temperature=request.temperature,
             ):
@@ -259,7 +223,7 @@ async def rebuild_index():
         rag_pipeline.initialize(force_rebuild=True)
         return {
             "message": "Index rebuilt successfully",
-            "index_size": rag_pipeline.retriever.index.ntotal if rag_pipeline.retriever.index else 0,
+            "index_size": rag_pipeline.index.ntotal,
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Index rebuild failed: {str(e)}")

@@ -16,7 +16,7 @@ FAISS_INDEX_DIR = BASE_DIR / "faiss_index"
 HISTORY_DOCS_DIR = DATA_DIR / "history_docs"
 
 # Hugging Face Settings
-HF_MODEL_NAME = os.getenv("HF_MODEL_NAME", "Sumit67/llama-indian-history-v2")
+HF_MODEL_NAME = os.getenv("HF_MODEL_NAME", "Sumit67/llama-indian-history-v4")
 HF_TOKEN = os.getenv("HF_TOKEN", "")
 HF_CACHE_DIR = os.getenv("HF_CACHE_DIR", str(BASE_DIR / "model_cache"))
 
@@ -30,15 +30,20 @@ CORS_ORIGINS = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://localhost
 
 # Model Settings
 MAX_NEW_TOKENS = int(os.getenv("MAX_NEW_TOKENS", "512"))
-TEMPERATURE = float(os.getenv("TEMPERATURE", "0.7"))
+TEMPERATURE = float(os.getenv("TEMPERATURE", "0.2"))
 TOP_P = float(os.getenv("TOP_P", "0.9"))
 REPETITION_PENALTY = float(os.getenv("REPETITION_PENALTY", "1.1"))
 
 # RAG Settings
-CHUNK_SIZE = int(os.getenv("CHUNK_SIZE", "500"))
-CHUNK_OVERLAP = int(os.getenv("CHUNK_OVERLAP", "50"))
-TOP_K_RETRIEVAL = int(os.getenv("TOP_K_RETRIEVAL", "3"))
-EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
+CHUNK_SIZE = int(os.getenv("CHUNK_SIZE", "900"))
+CHUNK_OVERLAP = int(os.getenv("CHUNK_OVERLAP", "120"))
+TOP_K_RETRIEVAL = int(os.getenv("TOP_K_RETRIEVAL", "4"))
+# Passages passed from hybrid search to the reranker
+CANDIDATES = int(os.getenv("CANDIDATES", "40"))
+# Passages scoring below this are treated as not relevant
+MIN_RERANK_SCORE = float(os.getenv("MIN_RERANK_SCORE", "0.0"))
+EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5")
+RERANKER_MODEL = os.getenv("RERANKER_MODEL", "cross-encoder/ms-marco-MiniLM-L-6-v2")
 
 # Memory Settings
 MAX_HISTORY_LENGTH = int(os.getenv("MAX_HISTORY_LENGTH", "10"))

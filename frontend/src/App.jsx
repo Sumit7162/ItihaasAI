@@ -1,18 +1,17 @@
-import { Routes, Route } from 'react-router-dom'
-import { ChatProvider } from './context/ChatContext'
-import LandingPage from './pages/LandingPage'
-import ChatPage from './pages/ChatPage'
+import { lazy, Suspense } from 'react'
+import { Navigate, Route, Routes } from 'react-router-dom'
+import Home from './pages/Home'
+
+const Chat = lazy(() => import('./pages/Chat'))
 
 export default function App() {
   return (
-    <ChatProvider>
-      <div className="min-h-screen bg-dark-950 text-white">
-        <Routes>
-          <Route path="/" element={<LandingPage />} />
-          <Route path="/chat" element={<ChatPage />} />
-          <Route path="/chat/:sessionId" element={<ChatPage />} />
-        </Routes>
-      </div>
-    </ChatProvider>
+    <Suspense fallback={<div className="min-h-dvh bg-ink" />}>
+      <Routes>
+        <Route path="/" element={<Home />} />
+        <Route path="/chat/:id?" element={<Chat />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </Suspense>
   )
 }

@@ -4,11 +4,9 @@ Provides API health status and model loading status
 """
 import time
 from fastapi import APIRouter
-from app.models.llm import ModelManager
-from app.rag.pipeline import RAGPipeline
-
-model_manager = ModelManager()
-rag_pipeline = RAGPipeline()
+from app.config import DATA_DIR, EMBEDDING_MODEL, RERANKER_MODEL
+from app.rag.pipeline import rag_pipeline
+from app.routes.chat import model_manager
 
 router = APIRouter()
 start_time = time.time()
@@ -47,17 +45,11 @@ async def model_status():
 @router.get("/health/rag")
 async def rag_status():
     """Get RAG system status"""
-    index_loaded = False
-    index_size = 0
-    
-    if rag_pipeline.retriever.index is not None:
-        index_loaded = True
-        index_size = rag_pipeline.retriever.index.ntotal
-    
     return {
         "initialized": rag_pipeline.is_initialized,
-        "index_loaded": index_loaded,
-        "index_size": index_size,
-        "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
-        "documents_path": str(rag_pipeline.retriever.documents_path),
+        "index_loaded": rag_pipeline.is_initialized,
+        "index_size": rag_pipeline.index.ntotal if rag_pipeline.is_initialized else 0,
+        "embedding_model": EMBEDDING_MODEL,
+        "reranker_model": RERANKER_MODEL,
+        "documents_path": str(DATA_DIR),
     }

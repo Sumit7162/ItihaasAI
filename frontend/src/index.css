@@ -1,263 +1,32 @@
-/* ===== Llama Indian History Chatbot - Global Styles ===== */
-
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-/* ===== Base Styles ===== */
 @layer base {
-  * {
-    margin: 0;
-    padding: 0;
-    box-sizing: border-box;
-  }
-
-  html {
-    scroll-behavior: smooth;
-    scrollbar-width: thin;
-    scrollbar-color: #334155 #0f172a;
-  }
-
-  body {
-    font-family: 'Inter', system-ui, -apple-system, sans-serif;
-    background: #020617;
-    color: #f1f5f9;
-    min-height: 100vh;
-    overflow-x: hidden;
-  }
-
-  ::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
-  }
-
-  ::-webkit-scrollbar-track {
-    background: #0f172a;
-  }
-
-  ::-webkit-scrollbar-thumb {
-    background: #334155;
-    border-radius: 3px;
-  }
-
-  ::-webkit-scrollbar-thumb:hover {
-    background: #475569;
-  }
-
-  ::selection {
-    background: rgba(99, 102, 241, 0.3);
-    color: #ffffff;
-  }
+  html { color-scheme: dark; background: #14110f; }
+  body { @apply bg-ink font-sans text-paper antialiased; }
+  :focus-visible { outline: 2px solid #f0a13c; outline-offset: 2px; }
+  textarea:focus-visible, input:focus-visible { outline: none; }
+  ::selection { background: #f0a13c; color: #14110f; }
 }
 
-/* ===== Utility Classes ===== */
-@layer utilities {
-  .glass {
-    background: rgba(30, 41, 59, 0.6);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
-    border: 1px solid rgba(99, 102, 241, 0.1);
-  }
-
-  .glass-strong {
-    background: rgba(15, 23, 42, 0.8);
-    backdrop-filter: blur(20px);
-    -webkit-backdrop-filter: blur(20px);
-    border: 1px solid rgba(99, 102, 241, 0.15);
-  }
-
-  .gradient-text {
-    background: linear-gradient(135deg, #6366f1 0%, #d946ef 50%, #ec4899 100%);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-    background-clip: text;
-  }
-
-  .gradient-border {
-    position: relative;
-    border-radius: 12px;
-  }
-
-  .gradient-border::before {
+@layer components {
+  .answer { @apply break-words text-[1.0625rem] leading-7; }
+  .answer > * + * { @apply mt-4; }
+  .answer ul { @apply list-disc space-y-1.5 pl-5; }
+  .answer ol { @apply list-decimal space-y-1.5 pl-5; }
+  .answer h1, .answer h2, .answer h3 { @apply font-display text-xl; }
+  .answer a { @apply text-saffron underline underline-offset-2; }
+  .answer pre { @apply overflow-x-auto rounded-xl bg-panel p-4 text-sm; }
+  .answer-live > :last-child::after {
     content: '';
-    position: absolute;
-    inset: -1px;
-    border-radius: 13px;
-    background: linear-gradient(135deg, #6366f1, #d946ef, #ec4899);
-    z-index: -1;
-    opacity: 0.5;
+    @apply ml-1 inline-block h-4 w-2 animate-pulse bg-saffron align-middle;
   }
+  .wheel { animation: turn 240s linear infinite; }
+}
 
-  .glow-effect {
-    box-shadow: 
-      0 0 20px rgba(99, 102, 241, 0.15),
-      0 0 40px rgba(99, 102, 241, 0.1),
-      0 0 80px rgba(99, 102, 241, 0.05);
-  }
+@keyframes turn { to { transform: rotate(360deg); } }
 
-  .glow-text {
-    text-shadow: 0 0 20px rgba(99, 102, 241, 0.5);
-  }
-
-  .bg-grid {
-    background-image: 
-      linear-gradient(rgba(99, 102, 241, 0.03) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(99, 102, 241, 0.03) 1px, transparent 1px);
-    background-size: 40px 40px;
-  }
-
-  .bg-gradient-radial {
-    background: radial-gradient(ellipse at center, rgba(99, 102, 241, 0.1) 0%, transparent 70%);
-  }
-
-  .typing-dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: #6366f1;
-    display: inline-block;
-    animation: typing 1.4s infinite ease-in-out;
-  }
-
-  .typing-dot:nth-child(1) {
-    animation-delay: 0s;
-  }
-  .typing-dot:nth-child(2) {
-    animation-delay: 0.2s;
-  }
-  .typing-dot:nth-child(3) {
-    animation-delay: 0.4s;
-  }
-
-  /* Markdown styles */
-  .markdown-content h1 {
-    font-size: 1.5rem;
-    font-weight: 700;
-    margin-top: 1rem;
-    margin-bottom: 0.5rem;
-    color: #e2e8f0;
-  }
-
-  .markdown-content h2 {
-    font-size: 1.25rem;
-    font-weight: 600;
-    margin-top: 0.75rem;
-    margin-bottom: 0.5rem;
-    color: #e2e8f0;
-  }
-
-  .markdown-content h3 {
-    font-size: 1.1rem;
-    font-weight: 600;
-    margin-top: 0.5rem;
-    margin-bottom: 0.25rem;
-  }
-
-  .markdown-content p {
-    margin-bottom: 0.75rem;
-    line-height: 1.7;
-  }
-
-  .markdown-content ul, .markdown-content ol {
-    margin-bottom: 0.75rem;
-    padding-left: 1.5rem;
-  }
-
-  .markdown-content li {
-    margin-bottom: 0.25rem;
-    line-height: 1.6;
-  }
-
-  .markdown-content blockquote {
-    border-left: 3px solid #6366f1;
-    padding-left: 1rem;
-    margin: 1rem 0;
-    color: #94a3b8;
-    font-style: italic;
-  }
-
-  .markdown-content code {
-    background: rgba(99, 102, 241, 0.15);
-    padding: 0.125rem 0.375rem;
-    border-radius: 4px;
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 0.875em;
-  }
-
-  .markdown-content pre {
-    background: #0f172a;
-    border: 1px solid rgba(99, 102, 241, 0.15);
-    border-radius: 8px;
-    padding: 1rem;
-    margin: 1rem 0;
-    overflow-x: auto;
-  }
-
-  .markdown-content pre code {
-    background: none;
-    padding: 0;
-    font-size: 0.825rem;
-  }
-
-  .markdown-content a {
-    color: #818cf8;
-    text-decoration: underline;
-    text-underline-offset: 2px;
-  }
-
-  .markdown-content a:hover {
-    color: #a5b4fc;
-  }
-
-  .markdown-content table {
-    width: 100%;
-    border-collapse: collapse;
-    margin: 1rem 0;
-  }
-
-  .markdown-content th, .markdown-content td {
-    border: 1px solid rgba(99, 102, 241, 0.2);
-    padding: 0.5rem 0.75rem;
-    text-align: left;
-  }
-
-  .markdown-content th {
-    background: rgba(99, 102, 241, 0.1);
-    font-weight: 600;
-  }
-
-  /* Code block copy button */
-  .code-block-wrapper {
-    position: relative;
-  }
-
-  .code-block-wrapper .copy-button {
-    position: absolute;
-    top: 0.5rem;
-    right: 0.5rem;
-    padding: 0.25rem 0.5rem;
-    background: rgba(99, 102, 241, 0.2);
-    border: 1px solid rgba(99, 102, 241, 0.3);
-    border-radius: 4px;
-    color: #94a3b8;
-    cursor: pointer;
-    font-size: 0.75rem;
-    opacity: 0;
-    transition: opacity 0.2s;
-  }
-
-  .code-block-wrapper:hover .copy-button {
-    opacity: 1;
-  }
-
-  .copy-button:hover {
-    background: rgba(99, 102, 241, 0.3);
-    color: #e2e8f0;
-  }
-
-  .copy-button.copied {
-    background: rgba(34, 197, 94, 0.3);
-    border-color: rgba(34, 197, 94, 0.5);
-    color: #22c55e;
-  }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
 }

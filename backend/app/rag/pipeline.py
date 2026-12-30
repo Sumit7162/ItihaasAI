@@ -1,366 +1,234 @@
 """
 RAG Pipeline Module
-Handles document processing, chunking, and context retrieval
-Integrates LangChain, SentenceTransformer embeddings, and FAISS vector store
+Hybrid search: meaning (embeddings + FAISS) and exact words (BM25), merged and then reranked.
 """
-import os
-import glob
-from typing import List, Optional
-from pathlib import Path
-
-from langchain_huggingface import HuggingFaceEmbeddings
-from langchain_community.vectorstores import FAISS
-from langchain_text_splitters import RecursiveCharacterTextSplitter
-from langchain_core.documents import Document
-
-from app.config import CHUNK_SIZE, CHUNK_OVERLAP, HISTORY_DOCS_DIR, FAISS_INDEX_DIR, TOP_K_RETRIEVAL, EMBEDDING_MODEL
+import json
 import logging
+import re
+import threading
+import unicodedata
+from pathlib import Path
+from typing import Dict, List, Optional
+
+import faiss
+import numpy as np
+from rank_bm25 import BM25Okapi
+
+from app.rag.encoders import Embedder, Reranker
+from app.config import (
+    CANDIDATES,
+    CHUNK_OVERLAP,
+    CHUNK_SIZE,
+    DATA_DIR,
+    EMBEDDING_MODEL,
+    FAISS_INDEX_DIR,
+    HISTORY_DOCS_DIR,
+    MIN_RERANK_SCORE,
+    RERANKER_MODEL,
+    TOP_K_RETRIEVAL,
+)
 
 logger = logging.getLogger(__name__)
 
+WIKIPEDIA_FILE = DATA_DIR / "wikipedia.jsonl"
+INDEX_FILE = FAISS_INDEX_DIR / "hybrid.faiss"
+CHUNKS_FILE = FAISS_INDEX_DIR / "hybrid_chunks.jsonl"
 
-class _RetrieverWrapper:
-    """Wrapper around LangChain FAISS providing the expected interface.
+# Keep identical to SYSTEM in training/train.py, which the model is trained with.
+SYSTEM_PROMPT = (
+    "You are an Indian History Assistant, a knowledgeable AI specialized in Indian history. "
+    "You provide accurate, detailed, and educational answers about Indian history topics. "
+    "Use the provided context to inform your answers when available. "
+    "Answer in a clear, engaging, and informative manner suitable for students and history enthusiasts."
+)
 
-    This wrapper ensures that:
-    - .index is accessible (None when uninitialized, raw FAISS Index when built)
-    - .index.ntotal works after initialization
-    - .similarity_search() returns Document objects with score in metadata
-    - .documents_path is available for health checks
-    - The retriever is never None (always a valid object)
-    """
+STOPWORDS = set(
+    "a an and are as at be by did do does for from had has have he her his how in is it its me of on or she "
+    "that the their them they this to was were what when where which who whom whose why will with tell about "
+    "explain describe".split()
+)
+FOLLOW_UP = re.compile(r"\b(he|him|his|she|her|hers|it|its|they|them|their|this|that|these|those|there)\b", re.I)
 
-    def __init__(self, vectorstore: Optional[FAISS] = None, documents_path: Optional[Path] = None):
-        self._vectorstore = vectorstore
-        self.documents_path = documents_path
 
-    @property
-    def index(self):
-        """Return the raw FAISS index or None if not built."""
-        if self._vectorstore is None:
-            return None
-        return self._vectorstore.index
+def tokenize(text: str) -> List[str]:
+    """Lowercase words with accents removed, so 'Harṣa' matches 'Harsa'."""
+    text = unicodedata.normalize("NFKD", text)
+    text = "".join(c for c in text if not unicodedata.combining(c)).lower()
+    words = [w for w in re.findall(r"[a-z0-9]+", text) if w not in STOPWORDS]
+    return [w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w for w in words]
 
-    def similarity_search(self, query: str, k: int = TOP_K_RETRIEVAL) -> List[Document]:
-        """Search for similar documents, adding scores to metadata."""
-        if self._vectorstore is None:
-            return []
-        docs_with_scores = self._vectorstore.similarity_search_with_score(query, k=k)
-        results = []
-        for doc, score in docs_with_scores:
-            doc.metadata["score"] = float(score)
-            results.append(doc)
-        return results
 
-    def similarity_search_with_score(self, query: str, k: int = TOP_K_RETRIEVAL) -> List:
-        """Search returning (Document, score) tuples."""
-        if self._vectorstore is None:
-            return []
-        return self._vectorstore.similarity_search_with_score(query, k=k)
-
-    def _set_vectorstore(self, vectorstore: FAISS) -> None:
-        """Set the underlying vector store (used by RAGPipeline)."""
-        self._vectorstore = vectorstore
+def build_messages(
+    query: str,
+    chunks: Optional[List[Dict]] = None,
+    history: Optional[List[Dict[str, str]]] = None,
+) -> List[Dict[str, str]]:
+    """Build the chat messages sent to the model."""
+    question = query.strip()
+    if chunks:
+        context = "\n\n".join(f"{c['title']} - {c['section']}\n{c['text']}" for c in chunks)
+        question = (
+            f"Context:\n{context}\n\n"
+            "Answer the question using the facts in the context above. Take names, dates and numbers from the "
+            "context, not from memory. If the context does not contain the answer, say that you could not find "
+            "it in your sources. Write the answer directly, without phrases like \"according to the text\".\n\n"
+            f"Question: {question}"
+        )
+    return [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        *(history or []),
+        {"role": "user", "content": question},
+    ]
 
 
 class RAGPipeline:
-    """
-    End-to-end RAG pipeline using LangChain components.
-
-    Uses:
-    - HuggingFaceEmbeddings (sentence-transformers/all-MiniLM-L6-v2)
-    - FAISS vector store
-    - RecursiveCharacterTextSplitter
-
-    Exposes:
-        rag.initialize(force_rebuild=True)
-        rag.retriever.index.ntotal  (after initialization)
-    """
+    """Loads the document library and finds the best passages for a question."""
 
     def __init__(self):
-        # LangChain SentenceTransformer embeddings
-        self.embeddings = HuggingFaceEmbeddings(model_name=EMBEDDING_MODEL)
-
-        # LangChain text splitter
-        self.text_splitter = RecursiveCharacterTextSplitter(
-            chunk_size=CHUNK_SIZE,
-            chunk_overlap=CHUNK_OVERLAP,
-            separators=["\n\n", "\n", ".", " ", ""],
-            length_function=len,
-        )
-
-        # Retriever wrapper (never None - provides safe defaults)
-        self._retriever = _RetrieverWrapper(
-            vectorstore=None,
-            documents_path=FAISS_INDEX_DIR / "faiss_index.pkl",
-        )
-
-        self._initialized = False
-
-    # --- Public API ---
-
-    @property
-    def retriever(self) -> _RetrieverWrapper:
-        """Access the retriever (wrapper around LangChain FAISS).
-
-        Enables rag.retriever.index.ntotal after initialization.
-        """
-        return self._retriever
+        self._lock = threading.RLock()
+        self._embedder = None
+        self._reranker = None
+        self._bm25: Optional[BM25Okapi] = None
+        self.index: Optional[faiss.Index] = None
+        self.chunks: List[Dict] = []
 
     @property
     def is_initialized(self) -> bool:
-        """Check if RAG pipeline is initialized."""
-        return self._initialized
+        return self.index is not None
+
+    # --- Models (loaded on first use) ---
+
+    @property
+    def embedder(self):
+        if self._embedder is None:
+            self._embedder = Embedder(EMBEDDING_MODEL)
+        return self._embedder
+
+    @property
+    def reranker(self):
+        if self._reranker is None:
+            self._reranker = Reranker(RERANKER_MODEL)
+        return self._reranker
+
+    # --- Building and loading ---
 
     def initialize(self, force_rebuild: bool = False) -> None:
-        """
-        Initialize the RAG pipeline.
-        Loads existing FAISS index or builds from history documents.
-
-        Args:
-            force_rebuild: If True, rebuild index from scratch.
-        """
-        if self._initialized and not force_rebuild:
-            return
-
-        if force_rebuild or not self._try_load_index():
-            print("Building RAG index from history documents...")
-            raw_docs = self.load_documents()
-            chunks = self.chunk_documents(raw_docs)
-            if chunks:
-                self.build_faiss_index(chunks)
-                self._save_index()
-                print(f"RAG index built with {len(chunks)} chunks")
-            else:
-                print("No documents found. Run without RAG context.")
-
-        self._initialized = True
-
-    def load_documents(self) -> List[Document]:
-        """
-        Load documents from the history docs directory.
-
-        Returns:
-            List of LangChain Document objects loaded from .txt files.
-        """
-        documents = []
-        doc_files = glob.glob(str(HISTORY_DOCS_DIR / "*.txt"))
-
-        if not doc_files:
-            logger.warning(f"No document files found in {HISTORY_DOCS_DIR}")
-            return []
-
-        for file_path in doc_files:
-            try:
-                with open(file_path, "r", encoding="utf-8") as f:
-                    text = f.read()
-
-                filename = Path(file_path).stem
-                documents.append(Document(
-                    page_content=text,
-                    metadata={"source": filename},
-                ))
-                logger.info(f"Loaded {file_path}")
-            except Exception as e:
-                logger.error(f"Error loading {file_path}: {str(e)}")
-
-        return documents
-
-    def chunk_documents(self, documents: List[Document]) -> List[Document]:
-        """
-        Split documents into overlapping chunks using RecursiveCharacterTextSplitter.
-
-        Args:
-            documents: List of Document objects to split.
-
-        Returns:
-            List of chunked Document objects.
-        """
-        if not documents:
-            return []
-        return self.text_splitter.split_documents(documents)
-
-    def build_faiss_index(self, chunks: List[Document]) -> None:
-        """
-        Build a FAISS vector store from document chunks.
-
-        Args:
-            chunks: List of chunked Document objects to index.
-        """
-        if not chunks:
-            raise ValueError("No chunks to index")
-
-        vectorstore = FAISS.from_documents(chunks, self.embeddings)
-        self._retriever._set_vectorstore(vectorstore)
-        logger.info(f"FAISS index built with {vectorstore.index.ntotal} vectors")
-
-    def similarity_search(self, query: str, k: int = TOP_K_RETRIEVAL) -> List[Document]:
-        """
-        Search for documents similar to the query.
-
-        Args:
-            query: Search query text.
-            k: Number of top results to return.
-
-        Returns:
-            List of Document objects with relevance scores in metadata.
-        """
-        return self._retriever.similarity_search(query, k=k)
-
-    def query(self, question: str) -> str:
-        """
-        Query the RAG system and get context-augmented prompt.
-
-        Args:
-            question: User's question.
-
-        Returns:
-            Augmented prompt string with relevant context included.
-        """
-        context = self.get_relevant_context(question)
-        return self._build_augmented_prompt(question, context)
-
-    def get_relevant_context(self, query: str, k: int = TOP_K_RETRIEVAL) -> str:
-        """
-        Get concatenated relevant context from documents.
-
-        Args:
-            query: Search query.
-            k: Number of documents to retrieve.
-
-        Returns:
-            Concatenated text context with source citations.
-        """
-        documents = self.similarity_search(query, k)
-        if not documents:
-            return ""
-
-        context_parts = []
-        for i, doc in enumerate(documents, 1):
-            source = doc.metadata.get("source", "Unknown")
-            context_parts.append(f"[Source {i}: {source}]\n{doc.page_content}")
-
-        return "\n\n".join(context_parts)
-
-    def get_augmented_prompt(self, query: str, history: str = "") -> str:
-        """
-        Create an augmented prompt with RAG context for LLM generation.
-
-        Args:
-            query: User's question.
-            history: Previous conversation context.
-
-        Returns:
-            Augmented prompt string with system instructions and context.
-        """
-        try:
-            context = self.get_relevant_context(query)
-        except Exception as e:
-            logger.warning(f"RAG retrieval failed: {str(e)}")
-            context = ""
-
-        return self._build_augmented_prompt(query, context, history)
+        """Load the saved index, or build it from the documents."""
+        with self._lock:
+            if self.is_initialized and not force_rebuild:
+                return
+            if not force_rebuild and INDEX_FILE.exists() and CHUNKS_FILE.exists():
+                chunks = [json.loads(line) for line in CHUNKS_FILE.read_text(encoding="utf-8").splitlines()]
+                index = faiss.read_index(str(INDEX_FILE))
+                if index.ntotal == len(chunks):
+                    self._use(index, chunks)
+                    return
+                logger.warning("Saved index does not match its chunks, rebuilding")
+            chunks = self._split(self._load_documents())
+            if not chunks:
+                raise RuntimeError(f"No documents found in {DATA_DIR}")
+            index = faiss.IndexFlatIP(self.embedder.dimension)
+            index.add(self._embed(chunks))
+            self._use(index, chunks)
+            self._save()
+            print(f"RAG index built with {len(chunks)} chunks")
 
     def add_documents(self, file_paths: List[str]) -> int:
-        """
-        Add new documents and update the FAISS index.
+        """Add .txt files to the index. Returns the number of chunks added."""
+        docs = [self._read_txt(Path(p)) for p in file_paths]
+        with self._lock:
+            self.initialize()
+            # Files already indexed (for example by the build above) are not added twice.
+            known = {c["title"] for c in self.chunks if not c["url"]}
+            new = self._split([d for d in docs if d["title"] not in known])
+            if new:
+                self.index.add(self._embed(new))
+                self._use(self.index, self.chunks + new)
+                self._save()
+            return len(new)
 
-        Args:
-            file_paths: List of paths to document files.
+    @staticmethod
+    def _read_txt(path: Path) -> Dict:
+        title = path.stem.replace("_", " ").title()
+        return {"title": title, "url": "", "sections": [["Overview", path.read_text(encoding="utf-8")]]}
 
-        Returns:
-            Number of chunks added.
-        """
-        new_docs = []
-        for file_path in file_paths:
-            try:
-                with open(file_path, "r", encoding="utf-8") as f:
-                    text = f.read()
-                filename = Path(file_path).stem
-                new_docs.append(Document(
-                    page_content=text,
-                    metadata={"source": filename},
-                ))
-            except Exception as e:
-                logger.error(f"Error processing {file_path}: {str(e)}")
+    def _load_documents(self) -> List[Dict]:
+        docs = [self._read_txt(p) for p in sorted(HISTORY_DOCS_DIR.glob("*.txt"))]
+        if WIKIPEDIA_FILE.exists():
+            docs += [json.loads(line) for line in WIKIPEDIA_FILE.read_text(encoding="utf-8").splitlines()]
+        return docs
 
-        if not new_docs:
-            return 0
+    def _split(self, docs: List[Dict]) -> List[Dict]:
+        # Imported here because it is only needed to build the index, and it can load
+        # PyTorch models, which breaks ZeroGPU (see encoders.py).
+        from langchain_text_splitters import RecursiveCharacterTextSplitter
 
-        chunks = self.chunk_documents(new_docs)
-        if self._retriever.index is not None:
-            self._retriever._vectorstore.add_documents(chunks)
-        else:
-            self.build_faiss_index(chunks)
-        self._save_index()
-        logger.info(f"Added {len(chunks)} new chunks")
-        return len(chunks)
-
-    # --- Internal helpers ---
-
-    def _try_load_index(self) -> bool:
-        """Try to load an existing FAISS index from disk."""
-        index_dir = FAISS_INDEX_DIR
-        index_file = index_dir / "faiss_index.faiss"
-
-        if not index_file.exists():
-            logger.info("No existing FAISS index found")
-            return False
-
-        try:
-            vectorstore = FAISS.load_local(
-                str(index_dir),
-                self.embeddings,
-                index_name="faiss_index",
-                allow_dangerous_deserialization=True,
-            )
-            self._retriever._set_vectorstore(vectorstore)
-            logger.info(f"Loaded existing FAISS index with {vectorstore.index.ntotal} vectors")
-            return True
-        except Exception as e:
-            logger.warning(f"Could not load existing index: {str(e)}")
-            return False
-
-    def _save_index(self) -> None:
-        """Save the FAISS index to disk."""
-        if self._retriever._vectorstore is not None:
-            FAISS_INDEX_DIR.mkdir(parents=True, exist_ok=True)
-            self._retriever._vectorstore.save_local(
-                str(FAISS_INDEX_DIR),
-                index_name="faiss_index",
-            )
-            logger.info(f"FAISS index saved to {FAISS_INDEX_DIR}")
-
-    def _build_augmented_prompt(self, query: str, context: str, history: str = "") -> str:
-        """Build the full augmented prompt string."""
-        system_prompt = (
-            "You are an Indian History Assistant, a knowledgeable AI specialized in Indian history. "
-            "You provide accurate, detailed, and educational answers about Indian history topics. "
-            "Use the provided context to inform your answers when available. "
-            "Answer in a clear, engaging, and informative manner suitable for students and history enthusiasts."
+        splitter = RecursiveCharacterTextSplitter(
+            chunk_size=CHUNK_SIZE, chunk_overlap=CHUNK_OVERLAP, separators=["\n\n", "\n", ". ", " ", ""]
         )
+        return [
+            {"title": d["title"], "section": heading, "url": d["url"], "text": text.strip()}
+            for d in docs
+            for heading, body in d["sections"]
+            for text in splitter.split_text(body)
+            if len(text.strip()) > 60
+        ]
 
-        if context:
-            context_section = (
-                f"\nRelevant Historical Context:\n{context}\n\n"
-                "Instructions:\n"
-                "- Use the above context to answer the question accurately\n"
-                "- Cite specific sources when possible\n"
-                "- Provide additional relevant historical details\n"
-            )
-        else:
-            context_section = (
-                "\nInstructions:\n"
-                "- Answer based on your training knowledge of Indian history\n"
-                "- Provide accurate historical information\n"
-                "- Include relevant dates, names, and events\n"
-            )
+    @staticmethod
+    def _full_text(chunk: Dict) -> str:
+        """The passage with its article and section, so it makes sense on its own."""
+        return f"{chunk['title']} - {chunk['section']}: {chunk['text']}"
 
-        prompt = (
-            f"{system_prompt}\n\n"
-            f"{context_section}\n\n"
-            f"Previous Conversation:\n{history if history else 'No previous conversation.'}\n\n"
-            f"User Question: {query}\n\n"
-            f"Assistant Answer:"
-        )
-        return prompt
+    def _embed(self, chunks: List[Dict]) -> np.ndarray:
+        return self.embedder.encode([self._full_text(c) for c in chunks])
+
+    def _use(self, index: faiss.Index, chunks: List[Dict]) -> None:
+        self._bm25 = BM25Okapi([tokenize(self._full_text(c)) for c in chunks])
+        self.chunks, self.index = chunks, index
+
+    def _save(self) -> None:
+        FAISS_INDEX_DIR.mkdir(parents=True, exist_ok=True)
+        faiss.write_index(self.index, str(INDEX_FILE))
+        with open(CHUNKS_FILE, "w", encoding="utf-8") as f:
+            f.writelines(json.dumps(c, ensure_ascii=False) + "\n" for c in self.chunks)
+
+    # --- Searching ---
+
+    def _by_meaning(self, query: str, k: int) -> List[int]:
+        # bge models expect this instruction in front of questions, but not passages.
+        text = f"Represent this sentence for searching relevant passages: {query}" if "bge" in EMBEDDING_MODEL else query
+        vector = self.embedder.encode([text])
+        return [int(i) for i in self.index.search(vector, k)[1][0] if i >= 0]
+
+    def _by_words(self, query: str, k: int) -> List[int]:
+        scores = self._bm25.get_scores(tokenize(query))
+        return [int(i) for i in np.argsort(-scores)[:k] if scores[i] > 0]
+
+    def _hybrid(self, query: str, k: int) -> List[int]:
+        """Merge both searches by rank (reciprocal rank fusion)."""
+        fused: Dict[int, float] = {}
+        for ranking in (self._by_meaning(query, k), self._by_words(query, k)):
+            for rank, i in enumerate(ranking):
+                fused[i] = fused.get(i, 0.0) + 1.0 / (60 + rank)
+        return sorted(fused, key=fused.get, reverse=True)[:k]
+
+    def retrieve(
+        self, query: str, history: Optional[List[Dict[str, str]]] = None, k: int = TOP_K_RETRIEVAL
+    ) -> List[Dict]:
+        """Return the best passages for a question, each with a relevance score. Empty if none fit."""
+        self.initialize()
+        query = query.strip()
+        # "And his edicts?" means nothing alone, so search with the previous question too.
+        previous = [m["content"] for m in history or [] if m["role"] == "user"]
+        if previous and (FOLLOW_UP.search(query) or len(tokenize(query)) < 2):
+            query = f"{previous[-1]} {query}"
+        ids = self._hybrid(query, CANDIDATES)
+        if not ids:
+            return []
+        scores = self.reranker.score(query, [self._full_text(self.chunks[i]) for i in ids])
+        ranked = sorted(zip(scores, ids), reverse=True)
+        return [{**self.chunks[i], "score": float(s)} for s, i in ranked[:k] if s >= MIN_RERANK_SCORE]
+
+
+# One shared instance, so the models and index are only loaded once.
+rag_pipeline = RAGPipeline()

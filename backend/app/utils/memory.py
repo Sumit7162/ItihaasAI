@@ -44,6 +44,13 @@ class Session:
         if len(self.messages) > MAX_HISTORY_LENGTH * 2:
             self.messages = self.messages[-(MAX_HISTORY_LENGTH * 2):]
 
+    def get_messages(self) -> List[Dict[str, str]]:
+        """Get recent conversation turns as chat messages for the model"""
+        return [
+            {"role": msg.role, "content": msg.content}
+            for msg in self.messages[-MAX_HISTORY_LENGTH:]
+        ]
+
     def get_history(self, max_tokens: int = 1000) -> str:
         """Get formatted conversation history"""
         history = ""

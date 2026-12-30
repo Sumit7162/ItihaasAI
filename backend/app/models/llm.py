@@ -9,7 +9,7 @@ import gc
 import torch
 import requests
 import logging
-from typing import Optional, Generator
+from typing import Dict, Generator, List, Optional
 from transformers import (
     AutoTokenizer,
     AutoModelForCausalLM,
@@ -29,6 +29,9 @@ from app.config import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Longest prompt sent to the model, in tokens
+MAX_PROMPT_TOKENS = 4096
 
 # Auto-detect device
 def get_device() -> str:
@@ -94,7 +97,11 @@ class ModelManager:
                 if is_peft:
                     # Fetch adapter_config.json to get the base model name
                     adapter_url = f"https://huggingface.co/{self.model_name}/raw/main/adapter_config.json"
-                    resp = requests.get(adapter_url, timeout=10)
+                    resp = requests.get(
+                        adapter_url,
+                        headers={"Authorization": f"Bearer {HF_TOKEN}"} if HF_TOKEN else {},
+                        timeout=10,
+                    )
                     if resp.status_code == 200:
                         adapter_config = resp.json()
                         base_model = adapter_config.get("base_model_name_or_path")
@@ -163,9 +170,20 @@ class ModelManager:
             print(f"Error loading model: {str(e)}")
             raise
 
+    def _encode(self, messages: List[Dict[str, str]]):
+        """Tokenize messages with the chat template, dropping the oldest turns if too long"""
+        messages = list(messages)
+        while True:
+            inputs = self.tokenizer.apply_chat_template(
+                messages, add_generation_prompt=True, return_tensors="pt", return_dict=True
+            )
+            if inputs["input_ids"].shape[1] <= MAX_PROMPT_TOKENS or len(messages) <= 2:
+                return inputs.to(self.device)
+            del messages[1]  # oldest turn after the system prompt; the question is last
+
     def generate(
         self,
-        prompt: str,
+        messages: List[Dict[str, str]],
         max_new_tokens: int = MAX_NEW_TOKENS,
         temperature: float = TEMPERATURE,
         top_p: float = TOP_P,
@@ -175,7 +193,7 @@ class ModelManager:
         Generate a response from the model
 
         Args:
-            prompt: Input text prompt
+            messages: Chat messages (system, earlier turns, user question)
             max_new_tokens: Maximum tokens to generate
             temperature: Sampling temperature (higher = more creative)
             top_p: Nucleus sampling parameter
@@ -187,8 +205,8 @@ class ModelManager:
         if not self.is_loaded:
             self.load_model()
 
-        # Tokenize input and move to device
-        inputs = self.tokenizer(prompt, return_tensors="pt", truncation=True, max_length=2048).to(self.device)
+        # Apply the chat template, tokenize and move to device
+        inputs = self._encode(messages)
 
         # Create generation config
         generation_config = GenerationConfig(
@@ -208,17 +226,13 @@ class ModelManager:
                 generation_config=generation_config,
             )
 
-        # Decode and clean response
-        response = self.tokenizer.decode(outputs[0], skip_special_tokens=True)
-
-        # Remove the input prompt from response
-        response = response[len(prompt):].strip()
-
-        return response
+        # Decode only the newly generated tokens
+        new_tokens = outputs[0][inputs["input_ids"].shape[1]:]
+        return self.tokenizer.decode(new_tokens, skip_special_tokens=True).strip()
 
     def generate_stream(
         self,
-        prompt: str,
+        messages: List[Dict[str, str]],
         max_new_tokens: int = MAX_NEW_TOKENS,
         temperature: float = TEMPERATURE,
         top_p: float = TOP_P,
@@ -228,7 +242,7 @@ class ModelManager:
         Stream generated tokens one by one using TextIteratorStreamer
 
         Args:
-            prompt: Input text prompt
+            messages: Chat messages (system, earlier turns, user question)
             max_new_tokens: Maximum tokens to generate
             temperature: Sampling temperature
             top_p: Nucleus sampling parameter
@@ -240,8 +254,8 @@ class ModelManager:
         if not self.is_loaded:
             self.load_model()
 
-        # Tokenize input and move to device
-        inputs = self.tokenizer(prompt, return_tensors="pt", truncation=True, max_length=2048).to(self.device)
+        # Apply the chat template, tokenize and move to device
+        inputs = self._encode(messages)
 
         # Create streamer for true token-by-token streaming
         streamer = TextIteratorStreamer(
