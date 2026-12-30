@@ -25,7 +25,7 @@ model = PeftModel.from_pretrained(model, ADAPTER, torch_device="cpu").merge_and_
 rag_pipeline.retrieve("Who was Ashoka?")  # load the search models now, not on the first question
 
 
-@spaces.GPU(duration=20)  # answers take a few seconds; shorter requests queue faster
+@spaces.GPU(duration=25)  # answers take a few seconds; shorter requests queue faster
 def generate(messages):
     """Yield the answer as it is written."""
     inputs = tokenizer.apply_chat_template(
@@ -33,7 +33,7 @@ def generate(messages):
     ).to("cuda")
     streamer = TextIteratorStreamer(tokenizer, skip_prompt=True, skip_special_tokens=True)
     Thread(target=model.generate, kwargs=dict(
-        **inputs, streamer=streamer, max_new_tokens=512, do_sample=True, temperature=0.2, top_p=0.9,
+        **inputs, streamer=streamer, max_new_tokens=900, do_sample=True, temperature=0.2, top_p=0.9,
         repetition_penalty=1.05, pad_token_id=tokenizer.eos_token_id,
     )).start()
     text = ""

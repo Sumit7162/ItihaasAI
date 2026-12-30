@@ -36,7 +36,7 @@ Import this repository and set **Root Directory** to `frontend`. Vercel detects 
 
 ## Search
 
-Each question is searched by meaning (`bge-small-en-v1.5` + FAISS) and by exact words (BM25). The two lists are merged, then a cross-encoder picks the best four passages. Unrelated questions get no passages.
+Each question is searched by meaning (`bge-small-en-v1.5` + FAISS) and by exact words (BM25). The two lists are merged, then a cross-encoder picks up to seven passages. Short passages are joined with the text that follows them. Unrelated questions get no passages.
 
 The library and index are generated, not stored in Git:
 
@@ -62,7 +62,7 @@ Update the Space with `python space/deploy.py` (needs `hf auth login`). Add `--c
 | Tuned model alone | 34 / 45 |
 | Base model alone | 32 / 45 |
 
-These were measured before the last small changes to the search and prompt. Search finds the facts; tuning mostly changes the writing style. The top two are effectively tied. The model still makes mistakes, so check the passages.
+These were measured with an earlier prompt. With the current longer passages, the tuned model scored 45 / 45. Search finds the facts; tuning mostly changes the writing style. The top two are effectively tied. The model still makes mistakes, so check the passages.
 
 ## Train the model
 

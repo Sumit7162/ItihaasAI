@@ -37,7 +37,9 @@ REPETITION_PENALTY = float(os.getenv("REPETITION_PENALTY", "1.1"))
 # RAG Settings
 CHUNK_SIZE = int(os.getenv("CHUNK_SIZE", "900"))
 CHUNK_OVERLAP = int(os.getenv("CHUNK_OVERLAP", "120"))
-TOP_K_RETRIEVAL = int(os.getenv("TOP_K_RETRIEVAL", "4"))
+TOP_K_RETRIEVAL = int(os.getenv("TOP_K_RETRIEVAL", "7"))
+# Shorter passages are joined with the text after them
+MIN_PASSAGE_CHARS = int(os.getenv("MIN_PASSAGE_CHARS", "1200"))
 # Passages passed from hybrid search to the reranker
 CANDIDATES = int(os.getenv("CANDIDATES", "40"))
 # Passages scoring below this are treated as not relevant

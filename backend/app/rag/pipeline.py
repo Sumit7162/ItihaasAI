@@ -8,7 +8,7 @@ import re
 import threading
 import unicodedata
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 import faiss
 import numpy as np
@@ -25,6 +25,7 @@ from app.config import (
     HISTORY_DOCS_DIR,
     MIN_RERANK_SCORE,
     RERANKER_MODEL,
+    MIN_PASSAGE_CHARS,
     TOP_K_RETRIEVAL,
 )
 
@@ -69,9 +70,16 @@ def build_messages(
         context = "\n\n".join(f"{c['title']} - {c['section']}\n{c['text']}" for c in chunks)
         question = (
             f"Context:\n{context}\n\n"
-            "Answer the question using the facts in the context above. Take names, dates and numbers from the "
-            "context, not from memory. If the context does not contain the answer, say that you could not find "
-            "it in your sources. Write the answer directly, without phrases like \"according to the text\".\n\n"
+            "Using the facts in the context above, write a detailed, well organised answer to the question.\n"
+            "- Start with a direct answer in one or two sentences.\n"
+            "- Then explain fully in separate paragraphs, covering the background, main events, people, causes and "
+            "results where they matter. Leave out any part the context says nothing about.\n"
+            "- Cover every relevant fact in the context, with names, dates and places. For a simple factual "
+            "question one or two paragraphs are enough.\n"
+            "- Take facts only from the context, not from memory. State family relations exactly as the context "
+            "gives them, and say when something is a legend or disputed.\n"
+            "- If the context does not contain the answer, say that you could not find it in your sources. "
+            "Do not mention the context itself.\n\n"
             f"Question: {question}"
         )
     return [
@@ -227,7 +235,34 @@ class RAGPipeline:
             return []
         scores = self.reranker.score(query, [self._full_text(self.chunks[i]) for i in ids])
         ranked = sorted(zip(scores, ids), reverse=True)
-        return [{**self.chunks[i], "score": float(s)} for s, i in ranked[:k] if s >= MIN_RERANK_SCORE]
+        results, used = [], set()
+        for score, i in ranked:
+            if len(results) == k or score < MIN_RERANK_SCORE:
+                break
+            if i not in used:
+                text, ids = self._widen(i, used)
+                used.update(ids)
+                results.append({**self.chunks[i], "text": text, "score": float(score)})
+        return results
+
+    def _widen(self, i: int, used: set) -> Tuple[str, List[int]]:
+        """Join a short passage with the text that follows it in the same section.
+
+        A section's first piece can be a single sentence, too little to answer from.
+        """
+        first, text, ids = self.chunks[i], self.chunks[i]["text"], [i]
+        for j in range(i + 1, len(self.chunks)):
+            following = self.chunks[j]
+            same_section = (following["title"], following["section"]) == (first["title"], first["section"])
+            if len(text) >= MIN_PASSAGE_CHARS or not same_section or j in used:
+                break
+            more = following["text"]
+            # Neighbouring pieces can repeat the text where they were cut.
+            overlap = next((n for n in range(min(len(text), len(more), 200), 0, -1) if text.endswith(more[:n])), 0)
+            more = more[overlap:]
+            text += more if overlap or more[:1] in ".,;" else " " + more
+            ids.append(j)
+        return text.lstrip(". "), ids
 
 
 # One shared instance, so the models and index are only loaded once.
