@@ -45,7 +45,7 @@ export function useChats() {
         message: question,
         history: earlier.filter((m) => m.content && !m.error).map(({ role, content }) => ({ role, content })),
         signal: abort.signal,
-        onUpdate: ({ answer, sources }) => setAnswer({ content: answer, sources }),
+        onUpdate: ({ answer, sources, kind }) => setAnswer({ content: answer, sources, kind }),
       })
     } catch (error) {
       if (!abort.signal.aborted) {

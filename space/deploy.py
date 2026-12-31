@@ -7,7 +7,7 @@ HERE = Path(__file__).resolve().parent
 BACKEND = HERE.parent / "backend"
 ADAPTER = HERE.parent.parent / "training_output_v4" / "adapter"
 files = {n: HERE / n for n in ("app.py", "requirements.txt", "README.md")}
-files |= {f"app/{n}": BACKEND / "app" / n for n in ("__init__.py", "config.py", "rag/__init__.py", "rag/encoders.py", "rag/pipeline.py")}
+files |= {f"app/{n}": BACKEND / "app" / n for n in ("__init__.py", "config.py", "rag/__init__.py", "rag/agent.py", "rag/encoders.py", "rag/pipeline.py", "rag/sections.py")}
 files |= {f"faiss_index/{n}": BACKEND / "faiss_index" / n for n in ("hybrid.faiss", "hybrid_chunks.jsonl")}
 files |= {f"adapter/{n}": ADAPTER / n for n in ("adapter_config.json", "adapter_model.safetensors")}
 if "--code" in sys.argv:  # skip the large files

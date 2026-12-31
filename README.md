@@ -38,6 +38,8 @@ Import this repository and set **Root Directory** to `frontend`. Vercel detects 
 
 Each question is searched by meaning (`bge-small-en-v1.5` + FAISS) and by exact words (BM25). The two lists are merged, then a cross-encoder picks up to seven passages. Short passages are joined with the text that follows them. Unrelated questions get no passages.
 
+Before searching, a small set of rules (`backend/app/rag/agent.py`) decides what a message needs: small talk gets a ready reply, "in one word", "in points" or "in detail" changes the last answer, and anything else is searched. Broad questions are answered in parts such as What, Why, How and Results (`sections.py`), because the model was trained on one-paragraph answers and stops there.
+
 The library and index are generated, not stored in Git:
 
 ```bash

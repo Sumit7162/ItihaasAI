@@ -63,10 +63,17 @@ def build_messages(
     query: str,
     chunks: Optional[List[Dict]] = None,
     history: Optional[List[Dict[str, str]]] = None,
+    style: str = "",
 ) -> List[Dict[str, str]]:
-    """Build the chat messages sent to the model."""
+    """Build the chat messages sent to the model. `style` replaces the default way of answering."""
     question = query.strip()
-    if chunks:
+    if chunks and style:
+        context = "\n\n".join(f"{c['title']} - {c['section']}\n{c['text']}" for c in chunks)
+        question = (
+            f"Context:\n{context}\n\nQuestion: {question}\n\n{style} Take facts only from the context, not from memory, "
+            "and do not mention the context."
+        )
+    elif chunks:
         context = "\n\n".join(f"{c['title']} - {c['section']}\n{c['text']}" for c in chunks)
         question = (
             f"Context:\n{context}\n\n"
@@ -82,6 +89,8 @@ def build_messages(
             "Do not mention the context itself.\n\n"
             f"Question: {question}"
         )
+    elif style:
+        question = f"{question}\n\n{style}"
     return [
         {"role": "system", "content": SYSTEM_PROMPT},
         *(history or []),
@@ -221,16 +230,23 @@ class RAGPipeline:
         return sorted(fused, key=fused.get, reverse=True)[:k]
 
     def retrieve(
-        self, query: str, history: Optional[List[Dict[str, str]]] = None, k: int = TOP_K_RETRIEVAL
+        self, query: str, history: Optional[List[Dict[str, str]]] = None, k: int = TOP_K_RETRIEVAL,
+        candidates: int = CANDIDATES, titles: Optional[set] = None,
     ) -> List[Dict]:
-        """Return the best passages for a question, each with a relevance score. Empty if none fit."""
+        """Return the best passages for a question, each with a relevance score. Empty if none fit.
+
+        `titles` limits the search to those articles.
+        """
         self.initialize()
         query = query.strip()
         # "And his edicts?" means nothing alone, so search with the previous question too.
         previous = [m["content"] for m in history or [] if m["role"] == "user"]
         if previous and (FOLLOW_UP.search(query) or len(tokenize(query)) < 2):
             query = f"{previous[-1]} {query}"
-        ids = self._hybrid(query, CANDIDATES)
+        if titles:
+            ids = [i for i in self._hybrid(query, 1000) if self.chunks[i]["title"] in titles][:candidates]
+        else:
+            ids = self._hybrid(query, candidates)
         if not ids:
             return []
         scores = self.reranker.score(query, [self._full_text(self.chunks[i]) for i in ids])

@@ -4,6 +4,8 @@ They deliberately do not use PyTorch. On ZeroGPU, running a PyTorch model on the
 is attached makes PyTorch remember "0 GPUs", and every answer then fails with
 "No CUDA GPUs are available".
 """
+import os
+from pathlib import Path
 from typing import List
 
 import numpy as np
@@ -12,13 +14,28 @@ from huggingface_hub import hf_hub_download
 from tokenizers import Tokenizer
 
 
+def cpu_count() -> int:
+    """CPUs this program may really use. In a container os.cpu_count() reports the whole machine,
+    and starting that many threads on a small share of it is several times slower."""
+    count = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1
+    try:
+        quota, period = Path("/sys/fs/cgroup/cpu.max").read_text().split()
+        if quota != "max":
+            count = min(count, max(1, round(int(quota) / int(period))))
+    except (OSError, ValueError):
+        pass
+    return count
+
+
 class _Encoder:
     def __init__(self, name: str):
         self.tokenizer = Tokenizer.from_file(hf_hub_download(name, "tokenizer.json"))
         self.tokenizer.enable_truncation(512)
         self.tokenizer.enable_padding()
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = min(cpu_count(), 8)
         self.session = ort.InferenceSession(
-            hf_hub_download(name, "onnx/model.onnx"), providers=["CPUExecutionProvider"]
+            hf_hub_download(name, "onnx/model.onnx"), options, providers=["CPUExecutionProvider"]
         )
 
     def _run(self, texts: list) -> np.ndarray:

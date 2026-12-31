@@ -81,8 +81,8 @@ function Message({ message, streaming, isLast, onRetry }) {
       {message.error && <p role="alert" className="mt-3 rounded-xl border border-brick bg-brick/10 px-4 py-3 text-paper">{message.error}</p>}
       {message.stopped && !message.content && <p className="text-muted">Stopped.</p>}
       {!streaming && message.content && message.sources?.length > 0 && <Sources sources={message.sources} />}
-      {!streaming && message.content && !message.stopped && !message.sources?.length && (
-        <p className="mt-4 text-sm text-muted">No passage in the library matched, so this answer has no source.</p>
+      {!streaming && message.content && !message.stopped && message.kind === 'general' && (
+        <p className="mt-4 text-sm text-muted">Not from the library: this is the model's own knowledge and has not been checked.</p>
       )}
       {!streaming && (
         <div className="-ml-2 mt-3 flex gap-1">
